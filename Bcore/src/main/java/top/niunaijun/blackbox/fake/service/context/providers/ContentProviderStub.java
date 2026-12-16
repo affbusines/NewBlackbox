@@ -9,6 +9,7 @@ import top.niunaijun.blackbox.app.BActivityThread;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
 import top.niunaijun.blackbox.utils.compat.ContextCompat;
+import top.niunaijun.blackbox.utils.MethodParameterUtils;
 import top.niunaijun.blackbox.utils.Slog;
 import android.os.Bundle;
 import top.niunaijun.blackbox.utils.AttributionSourceUtils;
@@ -52,26 +53,12 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
         
         
         
-        if ("call".equals(methodName)) {
-            
+        if (args != null && args.length > 0) {
+            // Only rewrite arguments that actually contain a virtual package name. The old
+            // implementation replaced *every* String argument (including query selections,
+            // attribution tags and method names) with the provider package name.
+            MethodParameterUtils.replaceAllAppPkg(args);
             AttributionSourceUtils.fixAttributionSourceInArgs(args);
-        } else {
-            
-            if (args != null && args.length > 0) {
-                for (int i = 0; i < args.length; i++) {
-                    Object arg = args[i];
-                    if (arg instanceof String) {
-                        String strArg = (String) arg;
-                        
-                        if (!isSystemProviderAuthority(strArg)) {
-                            
-                            args[i] = mAppPkg;
-                        }
-                    }
-                }
-                
-                AttributionSourceUtils.fixAttributionSourceInArgs(args);
-            }
         }
         
         

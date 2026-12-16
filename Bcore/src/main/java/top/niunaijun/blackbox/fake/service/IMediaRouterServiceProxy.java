@@ -43,6 +43,16 @@ public class IMediaRouterServiceProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getSystemRoutes")
+    public static class getSystemRoutes extends MethodHook {
+
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            MethodParameterUtils.replaceFirstAppPkg(args);
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("registerRouter2")
     public static class registerRouter2 extends MethodHook {
 

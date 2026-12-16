@@ -44,35 +44,99 @@ public class IAppOpsManagerProxy extends BinderInvocationStub {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         String methodName = method.getName();
-        
-        
-        
-        if (methodName.startsWith("check") || 
-            methodName.startsWith("note") || 
+        Class<?> returnType = method.getReturnType();
+
+        // Note: on Android 17 (API 37) several AppOps calls no longer return an int mode.
+        // IAppOpsService.startOperation()/startOperationForDevice()/noteProxyOperationWithState()
+        // return a SyncNotedAppOp parcelable, and the AppOpsManager client immediately calls
+        // syncOp.getOpMode(). Returning MODE_ALLOWED (an Integer) for those calls makes the
+        // generated binder proxy throw:
+        //   ClassCastException: Couldn't convert result of type java.lang.Integer to
+        //   android.app.SyncNotedAppOp
+        // which kills GMS ("GoogleLocationChimeraService onStart"). Only short-circuit the
+        // methods whose return type really is an int.
+        if (methodName.startsWith("check") ||
+            methodName.startsWith("note") ||
             methodName.startsWith("start")) {
-            Slog.d(TAG, "AppOps invoke: Bypassing system for " + methodName + ", allowing operation");
-            return AppOpsManager.MODE_ALLOWED;
+            if (returnType == int.class) {
+                Slog.d(TAG, "AppOps invoke: Bypassing system for " + methodName + ", allowing operation");
+                return AppOpsManager.MODE_ALLOWED;
+            }
+            if (returnType == void.class) {
+                return null;
+            }
+            if ("android.app.SyncNotedAppOp".equals(returnType.getName())) {
+                Object allowed = newAllowedSyncNotedAppOp(args);
+                if (allowed != null) {
+                    Slog.d(TAG, "AppOps invoke: Returning allowed SyncNotedAppOp for " + methodName);
+                    return allowed;
+                }
+            }
         }
-        
-        
+
         if (methodName.startsWith("finish")) {
             Slog.d(TAG, "AppOps invoke: Bypassing system for " + methodName);
             return null;
         }
-        
-        
+
         try {
             MethodParameterUtils.replaceFirstAppPkg(args);
             MethodParameterUtils.replaceLastUid(args);
             return super.invoke(proxy, method, args);
         } catch (SecurityException e) {
-            
             Slog.w(TAG, "AppOps invoke: SecurityException caught for " + methodName + ", allowing operation", e);
-            return AppOpsManager.MODE_ALLOWED;
+            return defaultValueFor(returnType);
         } catch (Exception e) {
             Slog.e(TAG, "AppOps invoke: Error in method " + methodName, e);
-            
+            return defaultValueFor(returnType);
+        }
+    }
+
+    private static Object defaultValueFor(Class<?> returnType) {
+        if (returnType == int.class) {
             return AppOpsManager.MODE_ALLOWED;
+        }
+        if (returnType == boolean.class) {
+            return Boolean.TRUE;
+        }
+        if (returnType == long.class) {
+            return 0L;
+        }
+        if (returnType == float.class) {
+            return 0f;
+        }
+        if (returnType == double.class) {
+            return 0d;
+        }
+        return null;
+    }
+
+    private static Object newAllowedSyncNotedAppOp(Object[] args) {
+        try {
+            Class<?> clazz = Class.forName("android.app.SyncNotedAppOp");
+            int op = 0;
+            if (args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof Integer) {
+                        op = (Integer) arg;
+                        break;
+                    }
+                }
+            }
+            String packageName = BlackBoxCore.getHostPkg();
+            if (args != null) {
+                for (Object arg : args) {
+                    if (arg instanceof String && ((String) arg).contains(".")) {
+                        packageName = (String) arg;
+                        break;
+                    }
+                }
+            }
+            return clazz.getConstructor(int.class, int.class, String.class, String.class)
+                    .newInstance(AppOpsManager.MODE_ALLOWED, op, null, packageName);
+        } catch (Throwable t) {
+            Slog.w(TAG, "AppOps invoke: Unable to create SyncNotedAppOp, " + t);
+            return null;
         }
     }
 

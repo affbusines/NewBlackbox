@@ -50,7 +50,20 @@ public class NativeCore {
                 return origCallingUid;
 
             if (origCallingUid == BlackBoxCore.getHostUid()) {
-                
+                // AttributionSource stores the real kernel uid (host app uid) in the parcel and
+                // Android 17 validates it against Binder.getCallingUid(). The virtual-uid mapping
+                // below would make every sandbox ContentProvider call fail with
+                // "Calling uid: 10002 doesn't match source uid: 10380", so keep the real uid
+                // while AttributionSource performs its consistency check.
+                try {
+                    for (StackTraceElement element : Thread.currentThread().getStackTrace()) {
+                        if ("android.content.AttributionSource".equals(element.getClassName())) {
+                            return origCallingUid;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+
                 String appPackageName = BlackBoxCore.getAppPackageName();
                 if (appPackageName != null && appPackageName.equals("com.google.android.gms")){
                     

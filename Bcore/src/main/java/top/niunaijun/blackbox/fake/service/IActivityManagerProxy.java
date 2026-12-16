@@ -114,17 +114,43 @@ public class IActivityManagerProxy extends ClassInvocationStub {
             if (methodName.startsWith("set") || methodName.startsWith("update")) {
                 return null; 
             } else if (methodName.startsWith("get") || methodName.startsWith("query")) {
-                return null; 
+                return defaultValue(method.getReturnType());
             } else if (methodName.startsWith("start") || methodName.startsWith("bind")) {
-                return false; 
+                return defaultValue(method.getReturnType());
             } else if (methodName.startsWith("stop") || methodName.startsWith("unbind")) {
-                return true; 
+                return method.getReturnType() == boolean.class || method.getReturnType() == Boolean.class ? Boolean.TRUE : null;
             } else {
-                return null; 
+                return defaultValue(method.getReturnType());
             }
         } catch (Exception e) {
             Slog.e(TAG, "ActivityManager invoke: Unexpected error in " + method.getName(), e);
             return super.invoke(proxy, method, args);
+        }
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (type == boolean.class) return Boolean.FALSE;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        if (type == short.class) return (short) 0;
+        if (type == byte.class) return (byte) 0;
+        if (type == char.class) return '\0';
+        return null;
+    }
+
+    @ProxyMethod("getUidProcessState")
+    public static class GetUidProcessState extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Android 17 ActivityManager.getUidImportance() calls
+            // IActivityManager.getUidProcessState(uid, pkg), which requires
+            // PACKAGE_USAGE_STATS. The host denies it for sandbox uids and the
+            // SecurityException fallback previously returned null for an int
+            // method, crashing GMS with "Expected to unbox a 'int' primitive
+            // type but was returned null". Report a foreground process state.
+            return 2; // ActivityManager.PROCESS_STATE_TOP (hidden constant)
         }
     }
 
@@ -148,23 +174,26 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 if (auth.equals("settings")
                         || auth.equals("media")
                         || auth.equals("telephony")
-                        || ((String) auth).contains("com.google.android.gms")
-                        || ((String) auth).contains("com.android.vending")
-                        || ((String) auth).contains("com.google.android.gsf")
-                        || auth.equals("com.google.android.gms.chimera")
                         || auth.equals("com.huawei.android.launcher.settings")
                         || auth.equals("com.hihonor.android.launcher.settings")) {
                     content = method.invoke(who, args);
                     ContentProviderDelegate.update(content, (String) auth);
                     return content;
                 } else {
-                    
-
                     ProviderInfo providerInfo = BlackBoxCore.getBPackageManager()
                             .resolveContentProvider(
                                     (String) auth, GET_META_DATA, BActivityThread.getUserId());
                     if (providerInfo == null) {
-                        
+                        // Google apps can be present on the host yet not cloned into this
+                        // sandbox user. Only then fall back to the host provider. If GMS /
+                        // Play Store *are* cloned, their providers must run inside the sandbox;
+                        // the host providers reject uid 10380 with signature permissions such
+                        // as com.google.android.gms.permission.INTERNAL_BROADCAST.
+                        if (isGoogleProviderAuthority((String) auth)) {
+                            content = method.invoke(who, args);
+                            ContentProviderDelegate.update(content, (String) auth);
+                            return content;
+                        }
                         return null;
                     }
 
@@ -200,6 +229,12 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 return content;
             }
             return method.invoke(who, args);
+        }
+
+        protected boolean isGoogleProviderAuthority(String auth) {
+            return auth.contains("com.google.android.gms")
+                    || auth.contains("com.android.vending")
+                    || auth.contains("com.google.android.gsf");
         }
 
         protected int getAuthIndex() {
@@ -587,6 +622,15 @@ public class IActivityManagerProxy extends ClassInvocationStub {
                 Object o = args[i];
                 if (o instanceof String[]) {
                     args[i] = null;
+                }
+            }
+            // GMS broadcasts as UserHandle.ALL (-1). The real ActivityManager
+            // rejects that for our uid ("asks to run as user -1"), which killed
+            // GMS' network monitor thread. Always use the device user instead.
+            if (args.length > 0 && args[args.length - 1] instanceof Integer) {
+                int userId = (Integer) args[args.length - 1];
+                if (userId < 0) {
+                    args[args.length - 1] = 0;
                 }
             }
             return method.invoke(who, args);

@@ -896,8 +896,7 @@ public class BActivityThread extends IBActivityThread.Stub {
         try {
             for (ProviderInfo providerInfo : providers) {
                 try {
-                    if (processName.equals(providerInfo.processName) ||
-                            providerInfo.processName.equals(context.getPackageName()) || providerInfo.multiprocess) {
+                    if (shouldInstallProvider(providerInfo, processName, context.getPackageName())) {
                         installProvider(BlackBoxCore.mainThread(), context, providerInfo, null);
                     }
                 } catch (SecurityException se) {
@@ -1015,6 +1014,26 @@ public class BActivityThread extends IBActivityThread.Stub {
         }
     }
 
+    /**
+     * Content providers belong to one process (or to every process when they are declared
+     * with android:multiprocess="true"). Installing every provider of the package into every
+     * secondary process breaks apps like Play Store: their providers assume the main-process
+     * Hilt component and crash with ClassCastException when loaded in "com.android.vending:background".
+     */
+    private static boolean shouldInstallProvider(ProviderInfo providerInfo, String processName, String packageName) {
+        if (providerInfo == null) {
+            return false;
+        }
+        if (providerInfo.multiprocess) {
+            return true;
+        }
+        String providerProcess = providerInfo.processName;
+        if (providerProcess == null || providerProcess.isEmpty()) {
+            providerProcess = providerInfo.packageName != null ? providerInfo.packageName : packageName;
+        }
+        return processName != null && processName.equals(providerProcess);
+    }
+
     private void installProviders(Context context, String processName, List<ProviderInfo> provider) {
         long origId = Binder.clearCallingIdentity();
         try {
@@ -1025,8 +1044,7 @@ public class BActivityThread extends IBActivityThread.Stub {
                         Slog.w(TAG, "Skipping anti-detect ContentProvider: " + providerInfo.name);
                         continue;
                     }
-                    if (processName.equals(providerInfo.processName) ||
-                            providerInfo.processName.equals(context.getPackageName()) || providerInfo.multiprocess) {
+                    if (shouldInstallProvider(providerInfo, processName, context.getPackageName())) {
                         installProvider(BlackBoxCore.mainThread(), context, providerInfo, null);
                     }
                 } catch (Throwable ignored) {

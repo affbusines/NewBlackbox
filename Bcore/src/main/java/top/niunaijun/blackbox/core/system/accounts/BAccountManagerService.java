@@ -1759,12 +1759,45 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
             }
             int flags = Context.BIND_AUTO_CREATE;
 
-
-
-            if (!mContext.bindService(intent, this, flags)) {
-                if (Log.isLoggable(TAG, Log.VERBOSE)) {
-                    Log.v(TAG, "bindService to " + componentName + " failed");
+            // The authenticator may live inside the sandbox (sandboxed Google Play services).
+            // Binding the host package directly makes Android 17 reject the call:
+            //   Permission Denial: Accessing service com.google.android.gms/.auth.account.
+            //   authenticator.GoogleAccountAuthenticatorService ... that is not exported
+            //   from uid 10265
+            // because BlackBox's uid is not the system uid that the account framework normally
+            // uses. Route the bind through BlackBox's own service manager so the authenticator
+            // service is started inside the sandbox process instead of the host app.
+            Intent bindIntent = intent;
+            try {
+                if (BlackBoxCore.getBPackageManager().isInstalled(
+                        authenticatorInfo.serviceInfo.packageName, mAccounts.userId)) {
+                    Intent proxyIntent = BlackBoxCore.getBActivityManager()
+                            .bindService(intent, null, null, mAccounts.userId);
+                    if (proxyIntent != null && proxyIntent.getComponent() != null) {
+                        bindIntent = proxyIntent;
+                    }
                 }
+            } catch (Throwable t) {
+                Log.w(TAG, "unable to prepare sandbox authenticator bind for " + componentName, t);
+            }
+
+            try {
+                if (!mContext.bindService(bindIntent, this, flags)) {
+                    if (Log.isLoggable(TAG, Log.VERBOSE)) {
+                        Log.v(TAG, "bindService to " + componentName + " failed");
+                    }
+                    return false;
+                }
+            } catch (SecurityException e) {
+                // Android 17+ blocks non-authenticator callers from binding the
+                // host Google account authenticator ("Not allowed to bind to
+                // service ...GoogleAccountAuthenticatorService"). Report a normal
+                // bind failure so the sandboxed app gets onError() instead of
+                // dying with an uncaught SecurityException.
+                Log.w(TAG, "bindService to " + componentName + " denied", e);
+                return false;
+            } catch (Throwable e) {
+                Log.w(TAG, "bindService to " + componentName + " failed", e);
                 return false;
             }
 

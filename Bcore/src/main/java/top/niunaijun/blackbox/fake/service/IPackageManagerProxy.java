@@ -21,6 +21,7 @@ import java.util.List;
 import black.android.app.BRActivityThread;
 import black.android.app.BRContextImpl;
 import black.android.app.ContextImpl;
+import black.android.content.pm.BRPackageInfoList;
 import black.android.content.pm.BRPackageManager;
 import top.niunaijun.blackbox.BlackBoxCore;
 import top.niunaijun.blackbox.app.BActivityThread;
@@ -126,18 +127,44 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getPackageInstaller")
+    public static class GetPackageInstaller extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Object installer = method.invoke(who, args);
+            if (installer == null) {
+                return null;
+            }
+            return new IPackageInstallerProxy(installer).wrapper();
+        }
+    }
+
     @ProxyMethod("getPackageInfo")
     public static class GetPackageInfo extends MethodHook {
         @Override
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             String packageName = (String) args[0];
             int flags = MethodParameterUtils.toInt(args[1]);
-            
-            
+
+            // Play Store is special: GMS/Google apps verify that "com.android.vending"
+            // exists AND that its signature is a real Google signature. Never answer
+            // with a fabricated PackageInfo here - an unsigned fake makes every Google
+            // app report "Device not compatible / signature is invalid".
             if ("com.android.vending".equals(packageName)) {
-                return createFakeGooglePlayServicesPackageInfo();
+                PackageInfo vending = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
+                if (vending != null) {
+                    return vending;
+                }
+                // Play Store was not cloned into this sandbox user, but the real
+                // one is installed on the device - report the genuine package info.
+                try {
+                    return BlackBoxCore.getContext().getPackageManager().getPackageInfo(packageName, flags);
+                } catch (PackageManager.NameNotFoundException ignored) {
+                    Slog.d(TAG, "GetPackageInfo: Play Store is not installed on this device");
+                }
+                return null;
             }
-            
+
             PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, flags, BlackBoxCore.getUserId());
             if (packageInfo != null) {
                 
@@ -158,23 +185,6 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 return method.invoke(who, args);
             }
             return null;
-        }
-        
-        private PackageInfo createFakeGooglePlayServicesPackageInfo() {
-            PackageInfo packageInfo = new PackageInfo();
-            packageInfo.packageName = "com.android.vending";
-            packageInfo.versionName = "33.8.16-21";
-            packageInfo.versionCode = 83381621;
-            
-            ApplicationInfo appInfo = new ApplicationInfo();
-            appInfo.packageName = "com.android.vending";
-            appInfo.name = "Google Play Store";
-            appInfo.flags = ApplicationInfo.FLAG_SYSTEM;
-            appInfo.uid = 10001; 
-            packageInfo.applicationInfo = appInfo;
-            
-            Slog.d(TAG, "GetPackageInfo: Providing fake Google Play Services info");
-            return packageInfo;
         }
     }
 
@@ -270,6 +280,14 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
             int flags = MethodParameterUtils.toInt(args[0]);
             List<PackageInfo> installedPackages = BlackBoxCore.getBPackageManager().getInstalledPackages(flags, BlackBoxCore.getUserId());
+            // Android 17 returns android.content.pm.PackageInfoList here; a plain
+            // ParceledListSlice is rejected by the framework with a ClassCastException.
+            if (Build.VERSION.SDK_INT >= 37) {
+                try {
+                    return BRPackageInfoList.get()._new(installedPackages);
+                } catch (Throwable ignored) {
+                }
+            }
             return ParceledListSliceCompat.create(installedPackages);
         }
     }
