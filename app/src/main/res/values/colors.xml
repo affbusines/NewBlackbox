@@ -1,10 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#3F3F3F</color>
-    <color name="primary_dark">#3F3F3F</color>
-    <color name="primary_light">#3F3F3F</color>
-    <color name="accent">#ffffff</color>
-    <color name="primary_text">#212121</color>
-    <color name="secondary_text">#757575</color>
-    <color name="white">#FFFFFFFF</color>
+    <!-- Brand -->
+    <color name="primary">#8C0F14</color>
+    <color name="primary_dark">#5A070A</color>
+    <color name="primary_light">#B5161D</color>
+    <color name="accent">#16C6B4</color>
+    <color name="teal">#16C6B4</color>
+    <color name="teal_dim">#0E8F84</color>
+    <color name="danger">#FF4A4A</color>
+    <color name="success">#22C55E</color>
+
+    <!-- Surfaces -->
+    <color name="bg">#070B12</color>
+    <color name="surface">#111A28</color>
+    <color name="surface_alt">#182335</color>
+    <color name="surface_high">#1E2B40</color>
+    <color name="stroke">#223147</color>
+    <color name="icon_tile">#12222B</color>
+
+    <!-- Text -->
+    <color name="primary_text">#F3F6FB</color>
+    <color name="secondary_text">#8D98AB</color>
+    <color name="muted_text">#5F6B7E</color>
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+
+    <!-- Light card on the red header (like the reference screens) -->
+    <color name="card_light">#F4F6FA</color>
+    <color name="card_light_text">#0B1220</color>
+    <color name="card_light_muted">#5A6475</color>
 </resources>

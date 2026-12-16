@@ -41,6 +41,9 @@ class ListActivity : BaseActivity() {
                         .setItemClickListener { _, item, _ -> finishWithResult(item.packageName) }
 
         viewBinding.recyclerView.layoutManager = LinearLayoutManager(this)
+        viewBinding.recyclerView.setPadding(8, 8, 8, 120)
+        viewBinding.recyclerView.clipToPadding = false
+        viewBinding.stateView.emptyResource = R.layout.view_empty
 
         initSearchView()
         initViewModel()

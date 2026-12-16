@@ -15,7 +15,7 @@ class SettingActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(viewBinding.root)
-        initToolbar(viewBinding.toolbarLayout.toolbar, R.string.setting, true)
+        initToolbar(viewBinding.toolbarLayout.toolbar, R.string.settings, true)
         supportFragmentManager.beginTransaction()
                 .replace(R.id.fragment, SettingFragment())
                 .commit()

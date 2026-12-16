@@ -6,23 +6,28 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Bundle
 import android.util.Log
-import android.view.Menu
-import android.view.MenuItem
+import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.edit
 import androidx.viewpager2.widget.ViewPager2
 import com.afollestad.materialdialogs.MaterialDialog
 import com.afollestad.materialdialogs.input.input
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.app.App
 import top.niunaijun.blackboxa.app.AppManager
 import top.niunaijun.blackboxa.databinding.ActivityMainBinding
+import top.niunaijun.blackboxa.databinding.ItemMenuRowBinding
+import top.niunaijun.blackboxa.databinding.SheetToolsBinding
 import top.niunaijun.blackboxa.util.Resolution
 import top.niunaijun.blackboxa.util.inflate
+import top.niunaijun.blackboxa.util.toast
 import top.niunaijun.blackboxa.view.apps.AppsFragment
 import top.niunaijun.blackboxa.view.base.LoadingActivity
 import top.niunaijun.blackboxa.view.fake.FakeManagerActivity
+import top.niunaijun.blackboxa.view.gms.GmsManagerActivity
 import top.niunaijun.blackboxa.view.list.ListActivity
 import top.niunaijun.blackboxa.view.setting.SettingActivity
 
@@ -40,6 +45,7 @@ class MainActivity : LoadingActivity() {
         private const val TAG = "MainActivity"
         private const val STORAGE_PERMISSION_REQUEST_CODE = 1001
         private const val VPN_PERMISSION_REQUEST_CODE = 1002
+        private const val DEFAULT_USER_NAME = "BlackBox User"
 
         fun start(context: Context) {
             val intent = Intent(context, MainActivity::class.java)
@@ -58,15 +64,17 @@ class MainActivity : LoadingActivity() {
             }
 
             setContentView(viewBinding.root)
-            initToolbar(viewBinding.toolbarLayout.toolbar, R.string.app_name)
+
+            initHeader()
             initViewPager()
+            initNavigation()
             initFab()
-            initToolbarSubTitle()
 
-            
+            if (intent?.getBooleanExtra("open_picker", false) == true) {
+                viewBinding.viewPager.post { openAppList() }
+            }
+
             checkStoragePermission()
-
-            
             checkVpnPermission()
 
             try {
@@ -76,21 +84,301 @@ class MainActivity : LoadingActivity() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Critical error in onCreate: ${e.message}")
-            
             showErrorDialog("Failed to initialize app: ${e.message}")
         }
     }
 
+    /* ------------------------------------------------------------------ */
+    /* Header                                                              */
+    /* ------------------------------------------------------------------ */
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.getBooleanExtra("open_picker", false) == true) {
+            openAppList()
+        }
+    }
+
+    private fun initHeader() {
+        try {
+            viewBinding.tvUserName.text = remarkFor(currentUser)
+
+            viewBinding.tvUserName.setOnClickListener { showRenameDialog() }
+
+            viewBinding.btnBell.setOnClickListener {
+                MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.no_notifications)
+                        .setMessage(R.string.all_caught_up)
+                        .setPositiveButton(R.string.done, null)
+                        .show()
+            }
+
+            viewBinding.btnAddApp.setOnClickListener { openAppList() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in initHeader: ${e.message}")
+        }
+    }
+
+    private fun remarkFor(userId: Int): String {
+        val remark = try {
+            AppManager.mRemarkSharedPreferences.getString("Remark$userId", null)
+        } catch (e: Exception) {
+            null
+        }
+        return if (remark.isNullOrBlank()) DEFAULT_USER_NAME else remark
+    }
+
+    private fun updateHeader(userId: Int) {
+        try {
+            viewBinding.tvUserName.text = remarkFor(userId)
+            viewBinding.tvUserSubtitle.text = "Virtual Space • User $userId"
+            viewBinding.tvSpaceLabel.text = getString(R.string.cloned_apps)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in updateHeader: ${e.message}")
+        }
+    }
+
+    private fun showRenameDialog() {
+        try {
+            MaterialDialog(this).show {
+                title(res = R.string.rename_space)
+                input(
+                        hintRes = R.string.userRemark,
+                        prefill = remarkFor(currentUser)
+                ) { _, input ->
+                    try {
+                        val value = input.toString().ifBlank { DEFAULT_USER_NAME }
+                        AppManager.mRemarkSharedPreferences.edit {
+                            putString("Remark$currentUser", value)
+                        }
+                        viewBinding.tvUserName.text = value
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error saving user remark: ${e.message}")
+                    }
+                }
+                positiveButton(res = R.string.done)
+                negativeButton(res = R.string.cancel)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error showing remark dialog: ${e.message}")
+        }
+    }
+
+    /** Called by [AppsFragment] whenever the list for [userId] changes. */
+    fun updateAppCount(userId: Int, count: Int) {
+        try {
+            if (userId == currentUser) {
+                viewBinding.tvAppCount.text = count.toString()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error updating app count: ${e.message}")
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Navigation                                                          */
+    /* ------------------------------------------------------------------ */
+
+    private fun initNavigation() {
+        try {
+            viewBinding.navHome.setOnClickListener {
+                viewBinding.viewPager.setCurrentItem(0, true)
+            }
+
+            viewBinding.navSettings.setOnClickListener {
+                SettingActivity.start(this)
+            }
+
+            viewBinding.navTools.setOnClickListener { showToolsSheet() }
+
+            viewBinding.navProfile.setOnClickListener { ProfileActivity.start(this, currentUser) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in initNavigation: ${e.message}")
+        }
+    }
+
+    private fun showToolsSheet() {
+        try {
+            val dialog = BottomSheetDialog(this)
+            val sheet = SheetToolsBinding.inflate(layoutInflater)
+            dialog.setContentView(sheet.root)
+
+            addMenuRow(sheet.container, R.drawable.ic_location, R.string.fake_location,
+                    getString(R.string.fake_location_summary)) {
+                dialog.dismiss()
+                startActivity(Intent(this, FakeManagerActivity::class.java).putExtra("userID", 0))
+            }
+
+            addMenuRow(sheet.container, R.drawable.ic_globe, R.string.gms_manager,
+                    getString(R.string.gms_summary)) {
+                dialog.dismiss()
+                GmsManagerActivity.start(this)
+            }
+
+            addMenuRow(sheet.container, R.drawable.ic_apps, R.string.installed_app,
+                    getString(R.string.pick_app_summary)) {
+                dialog.dismiss()
+                openAppList()
+            }
+
+            addMenuRow(sheet.container, R.drawable.ic_info, R.string.open_source_path,
+                    getString(R.string.open_source_summary)) {
+                dialog.dismiss()
+                startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/ALEX5402/NewBlackbox")))
+            }
+
+            addMenuRow(sheet.container, R.drawable.ic_send, R.string.tg_group,
+                    "t.me/newblackboxa") {
+                dialog.dismiss()
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/newblackboxa")))
+            }
+
+            dialog.show()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error showing tools sheet: ${e.message}")
+        }
+    }
+
+    private fun addMenuRow(
+            container: LinearLayout,
+            icon: Int,
+            title: Int,
+            subtitle: String,
+            onClick: () -> Unit
+    ) {
+        try {
+            val row = ItemMenuRowBinding.inflate(layoutInflater, container, false)
+            row.icon.setImageResource(icon)
+            row.title.setText(title)
+            row.subtitle.text = subtitle
+            row.root.setOnClickListener { onClick() }
+            container.addView(row.root)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error adding menu row: ${e.message}")
+        }
+    }
+
+    private fun openAppList() {
+        try {
+            val intent = Intent(this, ListActivity::class.java)
+            intent.putExtra("userID", viewBinding.viewPager.currentItem)
+            apkPathResult.launch(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching ListActivity: ${e.message}")
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* ViewPager                                                           */
+    /* ------------------------------------------------------------------ */
+
+    private fun initViewPager() {
+        try {
+            val userList = BlackBoxCore.get().users
+            userList.forEach { fragmentList.add(AppsFragment.newInstance(it.id)) }
+
+            currentUser = userList.firstOrNull()?.id ?: 0
+            fragmentList.add(AppsFragment.newInstance(userList.size))
+
+            mViewPagerAdapter = ViewPagerAdapter(this)
+            mViewPagerAdapter.replaceData(fragmentList)
+            viewBinding.viewPager.adapter = mViewPagerAdapter
+            viewBinding.dotsIndicator.setViewPager2(viewBinding.viewPager)
+            viewBinding.dotsIndicator.visibility =
+                    if (fragmentList.size > 1) android.view.View.VISIBLE else android.view.View.GONE
+
+            updateHeader(currentUser)
+
+            viewBinding.viewPager.registerOnPageChangeCallback(
+                    object : ViewPager2.OnPageChangeCallback() {
+                        override fun onPageSelected(position: Int) {
+                            try {
+                                super.onPageSelected(position)
+                                currentUser = fragmentList[position].userID
+                                updateHeader(currentUser)
+                                viewBinding.tvAppCount.text = "0"
+                                showFloatButton(true)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Error in onPageSelected: ${e.message}")
+                            }
+                        }
+                    }
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in initViewPager: ${e.message}")
+        }
+    }
+
+    private fun initFab() {
+        try {
+            viewBinding.fab.setOnClickListener { openAppList() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in initFab: ${e.message}")
+        }
+    }
+
+    fun showFloatButton(show: Boolean) {
+        try {
+            val tranY: Float = Resolution.convertDpToPixel(120F, App.getContext())
+            val time = 200L
+            if (show) {
+                viewBinding.fab.animate().translationY(0f).alpha(1f).setDuration(time).start()
+            } else {
+                viewBinding.fab.animate().translationY(tranY).alpha(0f).setDuration(time).start()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in showFloatButton: ${e.message}")
+        }
+    }
+
+    fun scanUser() {
+        try {
+            val userList = BlackBoxCore.get().users
+
+            if (fragmentList.size == userList.size) {
+                fragmentList.add(AppsFragment.newInstance(fragmentList.size))
+            } else if (fragmentList.size > userList.size + 1) {
+                fragmentList.removeLast()
+            }
+
+            mViewPagerAdapter.notifyDataSetChanged()
+            viewBinding.dotsIndicator.visibility =
+                    if (fragmentList.size > 1) android.view.View.VISIBLE else android.view.View.GONE
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in scanUser: ${e.message}")
+        }
+    }
+
+    private val apkPathResult =
+            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                try {
+                    if (it.resultCode == RESULT_OK) {
+                        it.data?.let { data ->
+                            val userId = data.getIntExtra("userID", 0)
+                            val source = data.getStringExtra("source")
+                            if (source != null) {
+                                fragmentList[userId].installApk(source)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling APK path result: ${e.message}")
+                }
+            }
+
+    /* ------------------------------------------------------------------ */
+    /* Permissions                                                         */
+    /* ------------------------------------------------------------------ */
+
     private fun checkStoragePermission() {
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                
                 if (!android.os.Environment.isExternalStorageManager()) {
                     Log.w(TAG, "MANAGE_EXTERNAL_STORAGE permission not granted")
                     showStoragePermissionDialog()
                 }
             } else {
-                
                 if (androidx.core.content.ContextCompat.checkSelfPermission(
                                 this,
                                 android.Manifest.permission.WRITE_EXTERNAL_STORAGE
@@ -100,10 +388,7 @@ class MainActivity : LoadingActivity() {
                                         android.Manifest.permission.READ_EXTERNAL_STORAGE
                                 ) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) {
-                    Log.w(
-                            TAG,
-                            "Storage permissions not granted on Android ${android.os.Build.VERSION.SDK_INT}"
-                    )
+                    Log.w(TAG, "Storage permissions not granted on Android ${android.os.Build.VERSION.SDK_INT}")
                     requestLegacyStoragePermission()
                 }
             }
@@ -176,7 +461,6 @@ class MainActivity : LoadingActivity() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error opening storage settings: ${e.message}")
-            
             try {
                 val intent =
                         Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
@@ -202,16 +486,13 @@ class MainActivity : LoadingActivity() {
                 }
             }
 
-    
     private fun checkVpnPermission() {
         try {
             val vpnIntent = VpnService.prepare(this)
             if (vpnIntent != null) {
-                
                 Log.d(TAG, "VPN permission not granted, requesting...")
                 vpnPermissionResult.launch(vpnIntent)
             } else {
-                
                 Log.d(TAG, "VPN permission already granted")
             }
         } catch (e: Exception) {
@@ -224,7 +505,6 @@ class MainActivity : LoadingActivity() {
                 try {
                     if (result.resultCode == RESULT_OK) {
                         Log.d(TAG, "VPN permission granted!")
-                        
                     } else {
                         Log.w(TAG, "VPN permission denied by user")
                     }
@@ -243,192 +523,6 @@ class MainActivity : LoadingActivity() {
         } catch (e: Exception) {
             Log.e(TAG, "Error showing error dialog: ${e.message}")
             finish()
-        }
-    }
-
-    private fun initToolbarSubTitle() {
-        try {
-            updateUserRemark(0)
-            
-            viewBinding.toolbarLayout.toolbar.getChildAt(1)?.setOnClickListener {
-                try {
-                    MaterialDialog(this).show {
-                        title(res = R.string.userRemark)
-                        input(
-                                hintRes = R.string.userRemark,
-                                prefill = viewBinding.toolbarLayout.toolbar.subtitle
-                        ) { _, input ->
-                            try {
-                                AppManager.mRemarkSharedPreferences.edit {
-                                    putString("Remark$currentUser", input.toString())
-                                    viewBinding.toolbarLayout.toolbar.subtitle = input
-                                }
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error saving user remark: ${e.message}")
-                            }
-                        }
-                        positiveButton(res = R.string.done)
-                        negativeButton(res = R.string.cancel)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error showing remark dialog: ${e.message}")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initToolbarSubTitle: ${e.message}")
-        }
-    }
-
-    private fun initViewPager() {
-        try {
-            val userList = BlackBoxCore.get().users
-            userList.forEach { fragmentList.add(AppsFragment.newInstance(it.id)) }
-
-            currentUser = userList.firstOrNull()?.id ?: 0
-            fragmentList.add(AppsFragment.newInstance(userList.size))
-
-            mViewPagerAdapter = ViewPagerAdapter(this)
-            mViewPagerAdapter.replaceData(fragmentList)
-            viewBinding.viewPager.adapter = mViewPagerAdapter
-            viewBinding.dotsIndicator.setViewPager2(viewBinding.viewPager)
-            viewBinding.viewPager.registerOnPageChangeCallback(
-                    object : ViewPager2.OnPageChangeCallback() {
-                        override fun onPageSelected(position: Int) {
-                            try {
-                                super.onPageSelected(position)
-                                currentUser = fragmentList[position].userID
-                                updateUserRemark(currentUser)
-                                showFloatButton(true)
-                            } catch (e: Exception) {
-                                Log.e(TAG, "Error in onPageSelected: ${e.message}")
-                            }
-                        }
-                    }
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initViewPager: ${e.message}")
-        }
-    }
-
-    private fun initFab() {
-        try {
-            viewBinding.fab.setOnClickListener {
-                try {
-                    val userId = viewBinding.viewPager.currentItem
-                    val intent = Intent(this, ListActivity::class.java)
-                    intent.putExtra("userID", userId)
-                    apkPathResult.launch(intent)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error launching ListActivity: ${e.message}")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in initFab: ${e.message}")
-        }
-    }
-
-    fun showFloatButton(show: Boolean) {
-        try {
-            val tranY: Float = Resolution.convertDpToPixel(120F, App.getContext())
-            val time = 200L
-            if (show) {
-                viewBinding.fab.animate().translationY(0f).alpha(1f).setDuration(time).start()
-            } else {
-                viewBinding.fab.animate().translationY(tranY).alpha(0f).setDuration(time).start()
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in showFloatButton: ${e.message}")
-        }
-    }
-
-    fun scanUser() {
-        try {
-            val userList = BlackBoxCore.get().users
-
-            if (fragmentList.size == userList.size) {
-                fragmentList.add(AppsFragment.newInstance(fragmentList.size))
-            } else if (fragmentList.size > userList.size + 1) {
-                fragmentList.removeLast()
-            }
-
-            mViewPagerAdapter.notifyDataSetChanged()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in scanUser: ${e.message}")
-        }
-    }
-
-    private fun updateUserRemark(userId: Int) {
-        try {
-            var remark =
-                    AppManager.mRemarkSharedPreferences.getString("Remark$userId", "User $userId")
-            if (remark.isNullOrEmpty()) {
-                remark = "User $userId"
-            }
-
-            viewBinding.toolbarLayout.toolbar.subtitle = remark
-        } catch (e: Exception) {
-            Log.e(TAG, "Error updating user remark: ${e.message}")
-            viewBinding.toolbarLayout.toolbar.subtitle = "User $userId"
-        }
-    }
-
-    private val apkPathResult =
-            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-                try {
-                    if (it.resultCode == RESULT_OK) {
-                        it.data?.let { data ->
-                            val userId = data.getIntExtra("userID", 0)
-                            val source = data.getStringExtra("source")
-                            if (source != null) {
-                                fragmentList[userId].installApk(source)
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error handling APK path result: ${e.message}")
-                }
-            }
-
-    override fun onCreateOptionsMenu(menu: Menu?): Boolean {
-        try {
-            menuInflater.inflate(R.menu.menu_main, menu)
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error creating options menu: ${e.message}")
-            return false
-        }
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        try {
-            when (item.itemId) {
-                R.id.main_git -> {
-                    val intent =
-                            Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/ALEX5402/NewBlackbox")
-                            )
-                    startActivity(intent)
-                }
-                R.id.main_setting -> {
-                    SettingActivity.start(this)
-                }
-                R.id.main_tg -> {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/newblackboxa"))
-                    startActivity(intent)
-                }
-                R.id.fake_location -> {
-                    
-                    val intent = Intent(this, FakeManagerActivity::class.java)
-                    intent.putExtra("userID", 0)
-                    startActivity(intent)
-                }
-            }
-
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error handling menu item selection: ${e.message}")
-            return false
         }
     }
 }

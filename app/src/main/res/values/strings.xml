@@ -17,6 +17,7 @@
     <string name="close_app_fake_location">Disable FakeLocation for %s</string>
     <string name="close_fake_location_success">Disable FakeLocation for %s Successfully</string>
     <string name="setting">Setting</string>
+    <string name="settings">Settings</string>
     <string name="jump_module">Go to Module Manager</string>
     <string name="module_setting">Module Manager</string>
     <string name="enable_xposed">Enable Xposed Framework</string>
@@ -67,4 +68,43 @@
     <string name="disable_gms">Disable Service</string>
     <string name="disable_gms_hint">Clear the current Google service environment? Google service data will be cleared.</string>
     <string name="no_gms">Currently, there is no Google service environment on mobile phones.</string>
+
+    <!-- Redesigned UI -->
+    <string name="home">Home</string>
+    <string name="tools">Tools</string>
+    <string name="profile">Profile</string>
+    <string name="who_am_i">Who am I</string>
+    <string name="virtual_space">Virtual Space</string>
+    <string name="cloned_apps">Cloned Apps</string>
+    <string name="add_app">Add App</string>
+    <string name="install_apk">Install APK</string>
+    <string name="install_apk_summary">Pick an .apk file from storage</string>
+    <string name="pick_app_summary">Choose an app already installed on the phone</string>
+    <string name="no_notifications">No notifications</string>
+    <string name="all_caught_up">You are all caught up.</string>
+    <string name="fake_location_summary">Preview and spoof GPS for this space</string>
+    <string name="no_apps_hint">Tap + to clone an app into this space</string>
+    <string name="device_info">Device Info</string>
+    <string name="device_model">Device Model</string>
+    <string name="android_version">Android Version</string>
+    <string name="device_id">Device ID</string>
+    <string name="architecture">Architecture</string>
+    <string name="app_version">App Version</string>
+    <string name="copied">Copied to clipboard</string>
+    <string name="rename_space">Rename this space</string>
+    <string name="refresh_list">Refresh app list</string>
+    <string name="about">About</string>
+    <string name="about_summary">BlackBox Virtual Engine</string>
+    <string name="send_logs_title">Send Logs</string>
+    <string name="send_logs_summary">Upload debug logs to the developer</string>
+    <string name="open_source_summary">View the BlackBox source on GitHub</string>
+    <string name="tools_summary">Fake location, GMS and more</string>
+    <string name="local_profile">Local profile</string>
+    <string name="space">Space</string>
+    <string name="settings_section_space">Virtual Space</string>
+    <string name="settings_section_others">Others</string>
+    <string name="hide_root_summary">Hide root from sandboxed apps</string>
+    <string name="daemon_summary">Keep the sandbox process alive in background</string>
+    <string name="gms_summary">Go to Google Service Manager</string>
+    <string name="restart_to_apply">Restart the app to apply</string>
 </resources>

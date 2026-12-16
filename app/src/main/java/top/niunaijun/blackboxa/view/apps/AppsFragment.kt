@@ -73,6 +73,7 @@ class AppsFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View {
         try {
+            viewBinding.stateView.emptyResource = R.layout.view_empty
             viewBinding.stateView.showEmpty()
 
             mAdapter =
@@ -389,6 +390,11 @@ class AppsFragment : Fragment() {
                             viewBinding.stateView.showEmpty()
                         } else {
                             viewBinding.stateView.showContent()
+                        }
+                        try {
+                            (activity as? MainActivity)?.updateAppCount(userID, it.size)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error updating app count: ${e.message}")
                         }
                     }
                 } catch (e: Exception) {
