@@ -68,6 +68,8 @@
     <string name="disable_gms">Disable Service</string>
     <string name="disable_gms_hint">Clear the current Google service environment? Google service data will be cleared.</string>
     <string name="no_gms">Currently, there is no Google service environment on mobile phones.</string>
+    <string name="no_gms_hint">This phone has no Google Play Services installed. GMS Manager only copies the Google apps that already exist on the phone, so nothing can be installed right now.\n\nInstall or enable Google Play Services on the phone, then try again.</string>
+    <string name="gms_install_incomplete">Google services could not be installed. Make sure Google Play Services is installed on this phone and try again.</string>
 
     <!-- Redesigned UI -->
     <string name="home">Home</string>

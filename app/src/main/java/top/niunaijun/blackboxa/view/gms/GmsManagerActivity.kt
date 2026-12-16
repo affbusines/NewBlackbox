@@ -3,11 +3,11 @@ package top.niunaijun.blackboxa.view.gms
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Switch
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import cbfg.rvadapter.RVAdapter
 import com.afollestad.materialdialogs.MaterialDialog
+import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackboxa.R
 import top.niunaijun.blackboxa.bean.GmsBean
 import top.niunaijun.blackboxa.databinding.ActivityGmsBinding
@@ -24,6 +24,12 @@ class GmsManagerActivity : LoadingActivity() {
     private lateinit var mAdapter: RVAdapter<GmsBean>
 
     private val viewBinding: ActivityGmsBinding by inflate()
+
+    /**
+     * True while an install/uninstall is running, so a second row tap cannot
+     * queue another job behind the blocking GMS copy.
+     */
+    private var working = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +54,9 @@ class GmsManagerActivity : LoadingActivity() {
                 return@observe
             }
 
+            working = false
+            hideLoading()
+
             val items = mAdapter.getItems()
             for (index in items.indices) {
                 val bean = items[index]
@@ -55,12 +64,10 @@ class GmsManagerActivity : LoadingActivity() {
                     if (result.success) {
                         bean.isInstalledGms = !bean.isInstalledGms
                     }
-                    mAdapter.replaceAt( index,bean)
+                    mAdapter.replaceAt(index, bean)
                     break
                 }
             }
-
-            hideLoading()
 
             if (result.success) {
                 toast(result.msg)
@@ -78,50 +85,76 @@ class GmsManagerActivity : LoadingActivity() {
 
     private fun initRecyclerView() {
         mAdapter = RVAdapter<GmsBean>(this, GmsAdapter()).bind(viewBinding.recyclerView)
-            .setItemClickListener { view, item, _ ->
-                val checkbox = view.findViewById<Switch>(R.id.checkbox)
+            .setItemClickListener { _, item, _ ->
+                if (working) {
+                    return@setItemClickListener
+                }
+
+                // Read the state from the item, never from the switch view.
+                // (The old code cast the layout switch to android.widget.Switch,
+                // which crashed for SwitchCompat and left the screen stuck.)
                 if (item.isInstalledGms) {
-                    uninstallGms(item.userID, checkbox)
+                    confirmUninstall(item)
                 } else {
-                    installGms(item.userID, checkbox)
+                    confirmInstall(item)
                 }
             }
         viewBinding.recyclerView.layoutManager = LinearLayoutManager(this)
-
     }
 
-    private fun installGms(userID: Int, checkbox: Switch){
+    private fun confirmInstall(item: GmsBean) {
+        if (!isGmsAvailable()) {
+            showNoGmsDialog()
+            return
+        }
+
         MaterialDialog(this).show {
             title(R.string.enable_gms)
             message(R.string.enable_gms_hint)
-            positiveButton(R.string.done){
-                showLoading()
-                viewModel.installGms(userID)
+            positiveButton(R.string.done) {
+                startWork { viewModel.installGms(item.userID) }
             }
-            negativeButton(R.string.cancel){
-                checkbox.isChecked = !checkbox.isChecked
-            }
+            negativeButton(R.string.cancel)
         }
     }
 
-    private fun uninstallGms(userID: Int, checkbox: Switch){
+    private fun confirmUninstall(item: GmsBean) {
         MaterialDialog(this).show {
             title(R.string.disable_gms)
             message(R.string.disable_gms_hint)
-            positiveButton(R.string.done){
-                showLoading()
-                viewModel.uninstallGms(userID)
+            positiveButton(R.string.done) {
+                startWork { viewModel.uninstallGms(item.userID) }
             }
-            negativeButton(R.string.cancel){
-                checkbox.isChecked = !checkbox.isChecked
-            }
+            negativeButton(R.string.cancel)
         }
     }
 
+    private fun startWork(block: () -> Unit) {
+        working = true
+        showLoading()
+        block()
+    }
 
-    companion object{
-        fun start(context: Context){
-            val intent = Intent(context,GmsManagerActivity::class.java)
+    private fun isGmsAvailable(): Boolean {
+        return try {
+            BlackBoxCore.get().isSupportGms
+        } catch (t: Throwable) {
+            t.printStackTrace()
+            false
+        }
+    }
+
+    private fun showNoGmsDialog() {
+        MaterialDialog(this).show {
+            title(R.string.gms_manager)
+            message(R.string.no_gms_hint)
+            positiveButton(R.string.done)
+        }
+    }
+
+    companion object {
+        fun start(context: Context) {
+            val intent = Intent(context, GmsManagerActivity::class.java)
             context.startActivity(intent)
         }
     }
