@@ -118,7 +118,18 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
             try {
                 return method.invoke(mBase, args);
             } catch (Throwable e) {
-                throw e.getCause();
+                Throwable cause = e.getCause() != null ? e.getCause() : e;
+                if (cause instanceof SecurityException) {
+                    // Host system services validate the real calling uid against package
+                    // arguments or permissions. A sandboxed app's package name never belongs
+                    // to BlackBox's uid, so the host rejects the call even though the sandbox
+                    // app legitimately owns it (RoleManager, AppWidgetService, StorageStats...).
+                    // Returning the type default keeps the app running instead of crashing.
+                    Log.w(TAG, "Host rejected " + method.getName() + " for sandbox caller ("
+                            + cause.getMessage() + "), returning default");
+                    return defaultValueForType(method.getReturnType());
+                }
+                throw cause;
             }
         }
 
@@ -129,5 +140,17 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
         result = methodHook.hook(mBase, method, args);
         result = methodHook.afterHook(result);
         return result;
+    }
+
+    public static Object defaultValueForType(Class<?> type) {
+        if (type == boolean.class || type == Boolean.class) return false;
+        if (type == int.class || type == Integer.class) return 0;
+        if (type == long.class || type == Long.class) return 0L;
+        if (type == float.class || type == Float.class) return 0f;
+        if (type == double.class || type == Double.class) return 0d;
+        if (type == short.class || type == Short.class) return (short) 0;
+        if (type == byte.class || type == Byte.class) return (byte) 0;
+        if (type == char.class || type == Character.class) return (char) 0;
+        return null;
     }
 }

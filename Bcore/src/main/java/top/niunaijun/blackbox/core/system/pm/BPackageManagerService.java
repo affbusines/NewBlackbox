@@ -362,23 +362,26 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         if (!sUserManager.exists(userId)) return Collections.emptyList();
 
         
+        // Snapshot under the lock, then generate PackageInfos outside it. Generating a
+        // PackageInfo with components is expensive; holding mPackages while serializing all
+        // packages blocked every other package-manager call for many seconds.
+        ArrayList<BPackageSettings> snapshot;
         synchronized (mPackages) {
-            ArrayList<PackageInfo> list;
-            list = new ArrayList<>(mPackages.size());
-            for (BPackageSettings ps : mPackages.values()) {
-
-
-
-
-
-
-                PackageInfo pi = getPackageInfo(ps.pkg.packageName, flags, userId);
-                if (pi != null) {
-                    list.add(pi);
-                }
-            }
-            return new ArrayList<>(list);
+            snapshot = new ArrayList<>(mPackages.values());
         }
+        int updatedFlags = updateFlags(flags, userId);
+        ArrayList<PackageInfo> list = new ArrayList<>(snapshot.size());
+        for (BPackageSettings ps : snapshot) {
+            if (ps.pkg == null) {
+                continue;
+            }
+            PackageInfo pi = PackageManagerCompat.generatePackageInfo(ps, updatedFlags,
+                    ps.readUserState(userId), userId);
+            if (pi != null) {
+                list.add(pi);
+            }
+        }
+        return list;
     }
 
     private List<ApplicationInfo> getInstalledApplicationsListInternal(int flags, int userId,
@@ -386,27 +389,23 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
         if (!sUserManager.exists(userId)) return Collections.emptyList();
 
         
+        ArrayList<BPackageSettings> snapshot;
         synchronized (mPackages) {
-            ArrayList<ApplicationInfo> list;
-            list = new ArrayList<>(mPackages.size());
-            Collection<BPackageSettings> packageSettings = mPackages.values();
-            for (BPackageSettings ps : packageSettings) {
-
-
-
-
-
-
-
-
-                ApplicationInfo ai = PackageManagerCompat.generateApplicationInfo(ps.pkg, flags,
-                        ps.readUserState(userId), userId);
-                if (ai != null) {
-                    list.add(ai);
-                }
-            }
-            return list;
+            snapshot = new ArrayList<>(mPackages.values());
         }
+        int updatedFlags = updateFlags(flags, userId);
+        ArrayList<ApplicationInfo> list = new ArrayList<>(snapshot.size());
+        for (BPackageSettings ps : snapshot) {
+            if (ps.pkg == null) {
+                continue;
+            }
+            ApplicationInfo ai = PackageManagerCompat.generateApplicationInfo(ps.pkg, updatedFlags,
+                    ps.readUserState(userId), userId);
+            if (ai != null) {
+                list.add(ai);
+            }
+        }
+        return list;
     }
 
     @Override
@@ -688,7 +687,16 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
                 return result.installError(packageArchiveInfo.packageName,
                         msg + "\n" + (BlackBoxCore.is64Bit() ? "The box does not support 32-bit Application" : "The box does not support 64-bit Application"));
             }
-            PackageParser.Package aPackage = parserApk(apkFile.getAbsolutePath());
+            PackageParser.Package aPackage = null;
+            if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
+                // System installs reference the real APK on /data/app, where the split APKs
+                // live next to base.apk. Components declared only in splits (Chrome's launcher
+                // activity, GMS' Dynamite modules) are invisible when only base.apk is parsed.
+                aPackage = parserClusterApk(apkFile);
+            }
+            if (aPackage == null) {
+                aPackage = parserApk(apkFile.getAbsolutePath());
+            }
             if (aPackage == null) {
                 return result.installError("parser apk error.");
             }
@@ -724,6 +732,33 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
             Slog.d(TAG, "install finish: " + (System.currentTimeMillis() - l) + "ms");
         }
         return result;
+    }
+
+    private PackageParser.Package parserClusterApk(File baseApk) {
+        File apkDir = baseApk.getParentFile();
+        if (apkDir == null) {
+            return null;
+        }
+        try {
+            PackageParser parser = PackageParserCompat.createParser(baseApk);
+            PackageParser.Package parsed = PackageParserCompat.parseClusterPackage(parser, apkDir, 0);
+            if (parsed == null) {
+                return null;
+            }
+            try {
+                PackageParserCompat.collectCertificates(parser, parsed, 0);
+            } catch (Throwable t) {
+                Slog.w(TAG, "collectCertificates on cluster failed for " + apkDir, t);
+            }
+            Slog.d(TAG, "parseClusterPackage: " + parsed.packageName
+                    + " activities=" + parsed.activities.size()
+                    + " services=" + parsed.services.size()
+                    + " providers=" + parsed.providers.size());
+            return parsed;
+        } catch (Throwable t) {
+            Slog.w(TAG, "parseClusterPackage failed for " + apkDir, t);
+            return null;
+        }
     }
 
     private PackageParser.Package parserApk(String file) {
@@ -803,9 +838,81 @@ public class BPackageManagerService extends IBPackageManagerService.Stub impleme
     @Override
     public void systemReady() {
         mSettings.scanPackage();
+        // Remove first: refreshSplitComponentsOnce() may replace pkg objects, and the resolver
+        // still holds the components of the previous (base-APK-only) parse.
         for (BPackageSettings value : mPackages.values()) {
             mComponentResolver.removeAllComponents(value.pkg);
+        }
+        refreshSplitComponentsOnce();
+        for (BPackageSettings value : mPackages.values()) {
             mComponentResolver.addAllComponents(value.pkg);
         }
+    }
+
+    /**
+     * Clones installed before split-APK support only know the components of base.apk. Re-parse
+     * their directory once so components declared in splits (Chrome launcher activity, GMS
+     * Dynamite modules) become resolvable without asking the user to clone the app again.
+     */
+    private void refreshSplitComponentsOnce() {
+        File marker = new File(BEnvironment.getSystemDir(), ".split_components_v1");
+        if (marker.exists()) {
+            return;
+        }
+        for (BPackageSettings ps : getBPackageSettings()) {
+            BPackage pkg = ps.pkg;
+            if (pkg == null || pkg.installOption == null || pkg.baseCodePath == null) {
+                continue;
+            }
+            if (!pkg.installOption.isFlag(InstallOption.FLAG_SYSTEM)) {
+                continue;
+            }
+            File base = new File(pkg.baseCodePath);
+            File dir = base.getParentFile();
+            if (dir == null || !base.isFile() || !hasSplitApks(dir)) {
+                continue;
+            }
+            try {
+                PackageParser.Package parsed = parserClusterApk(base);
+                if (parsed == null) {
+                    continue;
+                }
+                parsed.applicationInfo = pkg.applicationInfo;
+                BPackage refreshed = new BPackage(parsed);
+                refreshed.applicationInfo = pkg.applicationInfo;
+                refreshed.installOption = pkg.installOption;
+                refreshed.baseCodePath = pkg.baseCodePath;
+                refreshed.mExtras = ps;
+                ps.pkg = refreshed;
+                ps.save();
+                Slog.d(TAG, "split refresh " + pkg.packageName
+                        + " activities=" + refreshed.activities.size()
+                        + " services=" + refreshed.services.size()
+                        + " providers=" + refreshed.providers.size());
+            } catch (Throwable t) {
+                Slog.w(TAG, "split refresh failed for " + pkg.packageName, t);
+            }
+        }
+        try {
+            if (!marker.createNewFile()) {
+                Slog.w(TAG, "could not create split component marker " + marker);
+            }
+        } catch (Throwable t) {
+            Slog.w(TAG, "could not create split component marker " + marker, t);
+        }
+    }
+
+    private boolean hasSplitApks(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return false;
+        }
+        for (File file : files) {
+            String name = file.getName();
+            if (file.isFile() && name.endsWith(".apk") && !name.equals("base.apk")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

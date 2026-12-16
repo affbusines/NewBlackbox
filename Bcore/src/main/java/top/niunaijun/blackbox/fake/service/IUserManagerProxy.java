@@ -44,6 +44,33 @@ public class IUserManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getApplicationRestrictionsForUser")
+    public static class GetApplicationRestrictionsForUser extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Chrome and other apps read their own restrictions. The host service checks
+            // that the calling uid owns the requested package and throws SecurityException
+            // for sandbox packages. Sandbox apps have no host-level restrictions.
+            if (args != null && args.length > 0 && args[0] instanceof String
+                    && !BlackBoxCore.getHostPkg().equals(args[0])) {
+                return new android.os.Bundle();
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("setApplicationRestrictions")
+    public static class SetApplicationRestrictions extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length > 0 && args[0] instanceof String
+                    && !BlackBoxCore.getHostPkg().equals(args[0])) {
+                return null;
+            }
+            return method.invoke(who, args);
+        }
+    }
+
     @ProxyMethod("getProfileParent")
     public static class GetProfileParent extends MethodHook {
         @Override

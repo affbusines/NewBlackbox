@@ -633,13 +633,30 @@ public class BActivityThread extends IBActivityThread.Stub {
     
     private ClassLoader getClassLoader(android.content.pm.ApplicationInfo appInfo) {
         try {
-            
+            StringBuilder path = new StringBuilder();
             String sourceDir = appInfo.sourceDir;
             if (sourceDir != null) {
-                return new dalvik.system.PathClassLoader(sourceDir, ClassLoader.getSystemClassLoader());
+                path.append(sourceDir);
             }
-            
-            
+            // Split APKs (Chrome, GMS, ...) contain their own dex files; without them classes
+            // referenced from split-declared components cannot be resolved.
+            String[] splitDirs = appInfo.splitSourceDirs;
+            if (splitDirs != null) {
+                for (String split : splitDirs) {
+                    if (split == null || split.isEmpty()) {
+                        continue;
+                    }
+                    if (path.length() > 0) {
+                        path.append(File.pathSeparator);
+                    }
+                    path.append(split);
+                }
+            }
+            if (path.length() > 0) {
+                return new dalvik.system.PathClassLoader(path.toString(), ClassLoader.getSystemClassLoader());
+            }
+
+
             return ClassLoader.getSystemClassLoader();
         } catch (Exception e) {
             Slog.w(TAG, "Error getting class loader: " + e.getMessage());

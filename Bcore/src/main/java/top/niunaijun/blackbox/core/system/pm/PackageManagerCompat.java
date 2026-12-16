@@ -282,12 +282,11 @@ public class PackageManagerCompat {
         if (!checkUseInstalledOrHidden(flags, state, p.applicationInfo)) {
             return null;
         }
-        ApplicationInfo baseApplication;
-        try {
-            baseApplication = BlackBoxCore.getPackageManager().getApplicationInfo(BlackBoxCore.getHostPkg(), flags);
-        } catch (Exception e) {
-            return null;
-        }
+        // The host's scan dirs never change. Looking them up through the host
+        // PackageManager on every call turned generatePackageInfo into hundreds of binder
+        // transactions per package (GMS has 1200+ components), holding the package lock for
+        // 10+ seconds and ANR-ing apps. Cache them once.
+        ensureHostScanDirs();
         String sourceDir = p.baseCodePath;
         if (p.applicationInfo == null) {
             p.applicationInfo = BlackBoxCore.getPackageManager()
@@ -309,8 +308,12 @@ public class PackageManagerCompat {
 
         if (BuildCompat.isL()) {
             BRApplicationInfoL.get(ai)._set_primaryCpuAbi(Build.CPU_ABI);
-            BRApplicationInfoL.get(ai)._set_scanPublicSourceDir(BRApplicationInfoL.get(baseApplication).scanPublicSourceDir());
-            BRApplicationInfoL.get(ai)._set_scanSourceDir(BRApplicationInfoL.get(baseApplication).scanSourceDir());
+            if (sHostScanPublicSourceDir != null) {
+                BRApplicationInfoL.get(ai)._set_scanPublicSourceDir(sHostScanPublicSourceDir);
+            }
+            if (sHostScanSourceDir != null) {
+                BRApplicationInfoL.get(ai)._set_scanSourceDir(sHostScanSourceDir);
+            }
         }
         if (BuildCompat.isN()) {
             ai.deviceProtectedDataDir = BEnvironment.getDeDataDir(p.packageName, userId).getAbsolutePath();
@@ -332,6 +335,29 @@ public class PackageManagerCompat {
         return ai;
     }
 
+    private static volatile boolean sHostScanDirsLoaded;
+    private static volatile String sHostScanSourceDir;
+    private static volatile String sHostScanPublicSourceDir;
+
+    private static void ensureHostScanDirs() {
+        if (sHostScanDirsLoaded) {
+            return;
+        }
+        synchronized (PackageManagerCompat.class) {
+            if (sHostScanDirsLoaded) {
+                return;
+            }
+            try {
+                ApplicationInfo host = BlackBoxCore.getPackageManager()
+                        .getApplicationInfo(BlackBoxCore.getHostPkg(), 0);
+                sHostScanSourceDir = BRApplicationInfoL.get(host).scanSourceDir();
+                sHostScanPublicSourceDir = BRApplicationInfoL.get(host).scanPublicSourceDir();
+            } catch (Throwable ignored) {
+            }
+            sHostScanDirsLoaded = true;
+        }
+    }
+
     private static boolean checkUseInstalledOrHidden(int flags, BPackageUserState state,
                                                      ApplicationInfo appInfo) {
         if (AppSystemEnv.isBlackPackage(appInfo.packageName))
@@ -343,25 +369,21 @@ public class PackageManagerCompat {
         return true;
     }
 
+    private static volatile String[] sSharedLibraryFiles;
+
     private static void fixJar(ApplicationInfo info) {
-        String APACHE_LEGACY_JAR = "/system/framework/org.apache.http.legacy.boot.jar";
-        String APACHE_LEGACY_JAR_Q = "/system/framework/org.apache.http.legacy.jar";
-        Set<String> sharedLibraryFileList = new HashSet<>();
-        if (BuildCompat.isQ()) {
-            if (!FileUtils.isExist(APACHE_LEGACY_JAR_Q)) {
-                sharedLibraryFileList.add(APACHE_LEGACY_JAR);
+        if (sSharedLibraryFiles == null) {
+            String APACHE_LEGACY_JAR = "/system/framework/org.apache.http.legacy.boot.jar";
+            String APACHE_LEGACY_JAR_Q = "/system/framework/org.apache.http.legacy.jar";
+            String jar;
+            if (BuildCompat.isQ()) {
+                jar = FileUtils.isExist(APACHE_LEGACY_JAR_Q) ? APACHE_LEGACY_JAR_Q : APACHE_LEGACY_JAR;
             } else {
-                sharedLibraryFileList.add(APACHE_LEGACY_JAR_Q);
+                jar = APACHE_LEGACY_JAR;
             }
-        } else {
-            sharedLibraryFileList.add(APACHE_LEGACY_JAR);
+            sSharedLibraryFiles = new String[]{jar};
         }
-
-
-
-
-
-        info.sharedLibraryFiles = sharedLibraryFileList.toArray(new String[]{});
+        info.sharedLibraryFiles = sSharedLibraryFiles;
     }
 
     public static Resources getResources(Context context, ApplicationInfo appInfo) {
@@ -369,6 +391,17 @@ public class PackageManagerCompat {
         if (ps != null) {
             AssetManager assets = BRAssetManager.get()._new();
             BRAssetManager.get(assets).addAssetPath(ps.pkg.baseCodePath);
+            // Resources declared by split APKs (split_config.*.apk, Chrome's split_chrome.apk)
+            // are only visible when their paths are added too.
+            ApplicationInfo pkgInfo = ps.pkg.applicationInfo;
+            String[] splitSourceDirs = pkgInfo != null ? pkgInfo.splitSourceDirs : null;
+            if (splitSourceDirs != null) {
+                for (String split : splitSourceDirs) {
+                    if (split != null && !split.isEmpty()) {
+                        BRAssetManager.get(assets).addAssetPath(split);
+                    }
+                }
+            }
             Resources hostRes = context.getResources();
             return new Resources(assets, hostRes.getDisplayMetrics(), hostRes.getConfiguration());
         }

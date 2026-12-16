@@ -44,7 +44,18 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     
     
     private boolean shouldUseFallbackMode() {
-        return transactionThrottler.getFailureCount() >= 2 || !isServiceHealthy();
+        // The fallback paths resolve through the host PackageManager, so they both escape the
+        // sandbox and break cloned app launching. Only use them when the sandbox service truly
+        // cannot be reached - never latch on transient transaction failures (the old
+        // "failureCount >= 2" check left every launch stuck in fallback mode for the whole
+        // process lifetime).
+        if (getServiceWithFallback() != null) {
+            if (transactionThrottler.getFailureCount() > 0) {
+                transactionThrottler.reset();
+            }
+            return false;
+        }
+        return true;
     }
 
     
@@ -121,22 +132,20 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
     
     private Intent createFallbackLaunchIntent(String packageName) {
         try {
-            
+            // Keep the explicit component: an intent that only carries a package name is
+            // resolved by the *host* PackageManager and launches the real (uncloned) app,
+            // which is what happened with Chrome. With an explicit component the sandbox
+            // activity manager resolves it inside the virtual space.
             Intent intent = BlackBoxCore.getContext().getPackageManager().getLaunchIntentForPackage(packageName);
-            if (intent != null) {
+            if (intent != null && intent.getComponent() != null) {
+                intent = new Intent(intent);
                 intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 return intent;
             }
         } catch (Exception e) {
             Log.w(TAG, "Fallback launch intent failed for " + packageName, e);
         }
-        
-        
-        Intent intent = new Intent(Intent.ACTION_MAIN);
-        intent.addCategory(Intent.CATEGORY_LAUNCHER);
-        intent.setPackage(packageName);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return intent;
+        return null;
     }
 
     public ResolveInfo resolveService(Intent intent, int flags, String resolvedType, int userId) {

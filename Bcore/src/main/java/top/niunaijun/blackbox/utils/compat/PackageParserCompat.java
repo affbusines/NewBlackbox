@@ -50,6 +50,27 @@ public class PackageParserCompat {
         }
     }
 
+    /**
+     * Parses a directory that contains a base.apk plus its split APKs and returns the merged
+     * package. This is the only way to see components declared by splits (Chrome's launcher
+     * activity lives in split_chrome.apk, GMS' Dynamite modules live in split_Dynamite*.apk),
+     * because {@link #parsePackage(PackageParser, File, int)} only reads a single APK.
+     *
+     * <p>{@code PackageParser.parseClusterPackage} is a hidden framework API. It is static on
+     * most releases but can be an instance method, so both cases are handled.
+     */
+    public static Package parseClusterPackage(PackageParser parser, File packageDir, int flags) throws Throwable {
+        java.lang.reflect.Method method = PackageParser.class.getDeclaredMethod(
+                "parseClusterPackage", File.class, int.class);
+        method.setAccessible(true);
+        boolean isStatic = java.lang.reflect.Modifier.isStatic(method.getModifiers());
+        try {
+            return (Package) method.invoke(isStatic ? null : parser, packageDir, flags);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() != null ? e.getCause() : e;
+        }
+    }
+
     public static void collectCertificates(PackageParser parser, Package p, int flags) throws Throwable {
         if (BuildCompat.isPie()) {
             BRPackageParserPie.getWithException().collectCertificates(p, true);
